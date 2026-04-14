@@ -41,6 +41,7 @@ pub fn get_local_unicast_locators(port: u16) -> Vec<Locator> {
     Ok(ifaces) => ifaces
       .iter()
       .filter(|ip| !ip.is_loopback())
+      .filter(|ip| ip.ip().is_ipv4()) // UDPSender is hard-coded to IPv4
       .filter(|ip| ip_matches_filter(ip.ip()))
       .map(|ip| Locator::from(SocketAddr::new(ip.ip(), port)))
       .collect(),
