@@ -1,12 +1,35 @@
 use std::{
   io,
   net::{IpAddr, SocketAddr},
+  sync::OnceLock,
 };
 
 use log::error;
 use pnet::datalink::NetworkInterface;
 
 use crate::structure::locator::Locator;
+
+static ONLY_NETWORKS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Restrict RustDDS to the listed networks. Each string is matched as a prefix
+/// against the string form of each candidate interface IP address.
+///
+/// Must be called once, before the first `DomainParticipant` is constructed.
+/// Subsequent calls are ignored.
+pub fn set_only_networks(networks: Vec<String>) {
+  let _ = ONLY_NETWORKS.set(networks);
+}
+
+fn ip_matches_filter(ip: IpAddr) -> bool {
+  match ONLY_NETWORKS.get() {
+    None => true,
+    Some(filters) if filters.is_empty() => true,
+    Some(filters) => {
+      let s = ip.to_string();
+      filters.iter().any(|f| s.starts_with(f.as_str()))
+    }
+  }
+}
 
 pub fn get_local_multicast_locators(port: u16) -> Vec<Locator> {
   let saddr = SocketAddr::new("239.255.0.1".parse().unwrap(), port);
@@ -18,6 +41,7 @@ pub fn get_local_unicast_locators(port: u16) -> Vec<Locator> {
     Ok(ifaces) => ifaces
       .iter()
       .filter(|ip| !ip.is_loopback())
+      .filter(|ip| ip_matches_filter(ip.ip()))
       .map(|ip| Locator::from(SocketAddr::new(ip.ip(), port)))
       .collect(),
     Err(e) => {
@@ -51,6 +75,7 @@ fn get_local_multicast_ip_addrs_inner(interfaces: Vec<NetworkInterface>) -> Vec<
     .flat_map(|ifaddr| ifaddr.ips)
     .map(|ip_net| ip_net.ip()) // get the ip from each ip network
     .filter(|ip| ip.is_ipv4()) // use ipv4 only :(
+    .filter(|ip| ip_matches_filter(*ip))
     .collect::<Vec<_>>()
 }
 

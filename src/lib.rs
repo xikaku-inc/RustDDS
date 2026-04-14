@@ -173,6 +173,7 @@ mod checked_impl;
 pub mod discovery; // to access some Discovered data in e.g. ros2-client crate
 mod messages;
 mod network;
+pub use network::util::set_only_networks;
 mod rtps;
 
 #[cfg(feature = "security")]

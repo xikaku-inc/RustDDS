@@ -68,8 +68,6 @@ use crate::no_security::SecurityPluginsHandle;
 pub struct DomainParticipantBuilder {
   domain_id: u16,
 
-  #[allow(dead_code)] /* only_networks is a placeholder for a feature to limit
-  which interfaces the DomainParticipant will talk to. */
   only_networks: Option<Vec<String>>, // if specified, run RTPS only over these interfaces
 
   #[cfg(feature = "security")]
@@ -88,6 +86,16 @@ impl DomainParticipantBuilder {
       #[cfg(feature = "security")]
       sec_properties: None,
     }
+  }
+
+  /// Restrict RustDDS to networks whose IP address starts with one of the
+  /// supplied prefixes (e.g. `"192.168."`, `"10.0.4.20"`).
+  ///
+  /// This is process-global and takes effect on `build()`. Useful on Windows
+  /// where multiple NICs / VPN adapters can trigger crashes in `mio 0.6.23`.
+  pub fn only_networks(mut self, networks: Vec<String>) -> Self {
+    self.only_networks = Some(networks);
+    self
   }
 
   #[cfg(feature = "security")]
@@ -115,6 +123,10 @@ impl DomainParticipantBuilder {
   }
 
   pub fn build(#[allow(unused_mut)] mut self) -> CreateResult<DomainParticipant> {
+    if let Some(networks) = self.only_networks.take() {
+      crate::network::util::set_only_networks(networks);
+    }
+
     // QosPolicies with possible security properties, otherwise default
     let participant_qos = QosPolicies {
       #[cfg(feature = "security")]
