@@ -50,6 +50,17 @@ impl UDPListener {
   ) -> io::Result<mio_06::net::UdpSocket> {
     let raw_socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
 
+    // Bump buffers well above the Windows default (~8 KB) so brief scheduling
+    // stalls don't drop bursts of RTPS traffic. 2 MB matches typical DDS
+    // tuning advice. Kernel may silently cap; warn but continue.
+    const UDP_BUFFER_SIZE: usize = 2 * 1024 * 1024;
+    if let Err(e) = raw_socket.set_recv_buffer_size(UDP_BUFFER_SIZE) {
+      warn!("UDPListener: set_recv_buffer_size({UDP_BUFFER_SIZE}) failed: {e}");
+    }
+    if let Err(e) = raw_socket.set_send_buffer_size(UDP_BUFFER_SIZE) {
+      warn!("UDPListener: set_send_buffer_size({UDP_BUFFER_SIZE}) failed: {e}");
+    }
+
     // We set ReuseAddr so that other DomainParticipants on this host can
     // bind to the same multicast address and port.
     // To have an effect on bind, this must be done before bind call, so must be

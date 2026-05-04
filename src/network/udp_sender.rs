@@ -21,11 +21,31 @@ pub struct UDPSender {
   multicast_sockets: Vec<mio_08::net::UdpSocket>,
 }
 
+/// Target SO_SNDBUF / SO_RCVBUF size on every UDP socket. 2 MB is well above
+/// the Windows default (~8 KB) which otherwise drops bursts of RTPS traffic
+/// during brief scheduling stalls. Kernel may silently cap (e.g. Linux
+/// net.core.{r,w}mem_max); we warn but continue.
+const UDP_BUFFER_SIZE: usize = 2 * 1024 * 1024;
+
+fn set_buffer_sizes_logged(socket: &Socket, label: &str) {
+  if let Err(e) = socket.set_send_buffer_size(UDP_BUFFER_SIZE) {
+    warn!("{label}: set_send_buffer_size({UDP_BUFFER_SIZE}) failed: {e}");
+  }
+  if let Err(e) = socket.set_recv_buffer_size(UDP_BUFFER_SIZE) {
+    warn!("{label}: set_recv_buffer_size({UDP_BUFFER_SIZE}) failed: {e}");
+  }
+}
+
 impl UDPSender {
   pub fn new(sender_port: u16) -> io::Result<Self> {
     let unicast_socket = {
       let saddr: SocketAddr = SocketAddr::new("0.0.0.0".parse().unwrap(), sender_port);
-      mio_08::net::UdpSocket::bind(saddr)?
+      let raw_socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+      set_buffer_sizes_logged(&raw_socket, "UDPSender unicast");
+      raw_socket.bind(&SockAddr::from(saddr))?;
+      let std_socket = std::net::UdpSocket::from(raw_socket);
+      std_socket.set_nonblocking(true)?;
+      mio_08::net::UdpSocket::from_std(std_socket)
     };
 
     // We set multicasting loop on so that we can hear other DomainParticipant
@@ -45,6 +65,7 @@ impl UDPSender {
         // ipv4 requires a little more work
         IpAddr::V4(a) => {
           let raw_socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+          set_buffer_sizes_logged(&raw_socket, "UDPSender multicast v4");
           raw_socket.set_multicast_if_v4(&a)?;
 
           // Handle windows.
@@ -68,6 +89,7 @@ impl UDPSender {
         // ipv6
         IpAddr::V6(addr) => {
           let raw_socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+          set_buffer_sizes_logged(&raw_socket, "UDPSender multicast v6");
 
           // note: you don't need to use set_multicast_if for ipv6 multicast.
           // it comes for free!
@@ -137,6 +159,13 @@ impl UDPSender {
         for socket in &self.multicast_sockets {
           self.send_to_udp_socket(buffer, socket, &socket_address);
         }
+      } else if socket_address.is_ipv6() {
+        // The unicast sender socket is bound to 0.0.0.0 (IPv4-only), so
+        // sending to an IPv6 unicast destination would yield WSAEAFNOSUPPORT
+        // on Windows. Peers that advertise both v4 and v6 locators (e.g.
+        // Fast-DDS with udp4_transport + udp6_transport) are already reachable
+        // via the v4 locator, so silently drop the v6 unicast attempt.
+        trace!("send_to_locator: skipping IPv6 unicast send to {socket_address}");
       } else {
         self.send_to_udp_socket(buffer, &self.unicast_socket, &socket_address);
       }
