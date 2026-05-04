@@ -175,6 +175,8 @@ mod messages;
 mod network;
 pub use network::util::set_only_networks;
 mod rtps;
+pub use rtps::writer::set_reliable_heartbeat_period;
+pub use discovery::discovery::set_spdp_publish_period;
 
 #[cfg(feature = "security")]
 mod security;

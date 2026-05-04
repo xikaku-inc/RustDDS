@@ -3,7 +3,7 @@ use std::{
   collections::{BTreeMap, BTreeSet},
   ops::Bound::Included,
   rc::Rc,
-  sync::{atomic, Arc, Mutex},
+  sync::{atomic, Arc, Mutex, OnceLock},
 };
 use core::task::Waker;
 
@@ -53,6 +53,16 @@ use crate::{
 };
 #[cfg(not(feature = "security"))]
 use crate::no_security::SecurityPluginsHandle;
+
+/// Override the default Reliable-writer heartbeat period (default 1 s).
+/// Process-wide; first call wins. Must be set before the first Reliable
+/// DataWriter is created. A shorter period gives faster recovery from
+/// dropped samples at the cost of more announcement traffic.
+pub fn set_reliable_heartbeat_period(period: Duration) {
+  let _ = RELIABLE_HEARTBEAT_PERIOD.set(period);
+}
+
+static RELIABLE_HEARTBEAT_PERIOD: OnceLock<Duration> = OnceLock::new();
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum DeliveryMode {
@@ -348,12 +358,16 @@ impl Writer {
       panic!("Attempted to create a stateless-like Writer with other than BestEffort reliability");
     }
 
+    let default_heartbeat_period = RELIABLE_HEARTBEAT_PERIOD
+      .get()
+      .copied()
+      .unwrap_or_else(|| Duration::from_secs(1));
     let heartbeat_period = i
       .qos_policies
       .reliability
       .and_then(|reliability| {
         if matches!(reliability, Reliability::Reliable { .. }) {
-          Some(Duration::from_secs(1))
+          Some(default_heartbeat_period)
         } else {
           None
         }

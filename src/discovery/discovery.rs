@@ -1,7 +1,23 @@
 use std::{
-  sync::{Arc, RwLock},
+  sync::{Arc, OnceLock, RwLock},
   time::Duration as StdDuration,
 };
+
+/// Override the SPDP participant-announcement period (default 10 s).
+/// Process-wide; first call wins. Lower values shorten cold-start
+/// discovery time at the cost of slightly more multicast traffic.
+pub fn set_spdp_publish_period(period: StdDuration) {
+  let _ = SPDP_PUBLISH_PERIOD_OVERRIDE.set(period);
+}
+
+static SPDP_PUBLISH_PERIOD_OVERRIDE: OnceLock<StdDuration> = OnceLock::new();
+
+fn spdp_publish_period() -> StdDuration {
+  SPDP_PUBLISH_PERIOD_OVERRIDE
+    .get()
+    .copied()
+    .unwrap_or(StdDuration::from_secs(10))
+}
 
 #[allow(unused_imports)]
 use log::{debug, error, info, trace, warn};
@@ -840,7 +856,7 @@ impl Discovery {
                   self
                     .dcps_participant
                     .timer
-                    .set_timeout(Self::SPDP_PUBLISH_PERIOD, TimerPolicy::Repeat);
+                    .set_timeout(spdp_publish_period(), TimerPolicy::Repeat);
                 }
                 TimerPolicy::OneShot => {
                   // Do not set again, since it was one-shot.
@@ -1374,7 +1390,7 @@ impl Discovery {
     let data = SpdpDiscoveredParticipantData::from_local_participant(
       local_dp,
       &self.security_opt,
-      5.0 * Duration::from(Self::SPDP_PUBLISH_PERIOD),
+      5.0 * Duration::from(spdp_publish_period()),
     );
 
     #[cfg(feature = "security")]
